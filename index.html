@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>단어 잡는 뿅망치 게임!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Jua', sans-serif;
+            background-color: #f0fdf4; /* Light green background */
+            user-select: none;
+            overflow-x: hidden;
+        }
+
+        /* Custom Hammer Cursor */
+        .cursor-hammer {
+            cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><text x="0" y="38" font-size="38">🔨</text></svg>') 10 10, auto;
+        }
+        .cursor-hammer:active {
+            cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><g transform="rotate(-45 24 24)"><text x="0" y="38" font-size="38">🔨</text></g></svg>') 10 30, auto;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            /* 💡 화면 세로 길이를 늘려서 두더지가 UI에 가려지지 않게 비율 조정 */
+            aspect-ratio: 8/7;
+            margin: 0 auto;
+            background: linear-gradient(180deg, #86efac 0%, #4ade80 100%);
+            border-radius: 24px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            border: 8px solid #166534;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Overlay Panels */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 50;
+            transition: opacity 0.3s;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body class="min-h-screen py-8 flex flex-col items-center">
+
+    <header class="text-center mb-6">
+        <h1 class="text-4xl md:text-5xl font-bold text-green-800 drop-shadow-md">🔨 단어 잡는 뿅망치!</h1>
+        <p class="text-gray-600 mt-2 text-lg">발음을 듣고 올바른 뜻을 가진 두더지를 때려주세요!</p>
+    </header>
+
+    <div id="game-container" class="cursor-hammer">
+        <!-- 💡 캔버스의 높이(height)를 700으로 늘려 아래 공간 확보 -->
+        <canvas id="gameCanvas" width="800" height="700"></canvas>
+        
+        <!-- In-game UI -->
+        <div id="ui-layer" class="absolute top-0 left-0 w-full p-4 flex justify-between items-start pointer-events-none">
+            <div class="bg-white/80 backdrop-blur px-4 py-2 rounded-xl shadow-lg border-2 border-green-200 pointer-events-auto">
+                <div class="text-2xl text-green-900">STAGE: <span id="stage-text" class="text-3xl text-green-600">1</span> / 30</div>
+            </div>
+            <div class="flex flex-col items-end gap-2 pointer-events-auto">
+                <div class="bg-white/80 backdrop-blur px-4 py-2 rounded-xl shadow-lg border-2 border-orange-200 text-2xl text-orange-900">
+                    SCORE: <span id="score-text" class="text-3xl text-orange-600">0</span>
+                </div>
+                <button id="btn-replay-audio" class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-xl shadow-lg transition-transform active:scale-95 flex items-center gap-2 cursor-pointer">
+                    <span class="text-xl">🔊</span> 다시 듣기
+                </button>
+            </div>
+        </div>
+
+        <!-- Start Screen -->
+        <div id="screen-start" class="overlay">
+            <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-sm w-11/12 border-4 border-green-500">
+                <h2 class="text-4xl font-bold text-green-700 mb-4">준비되셨나요?</h2>
+                <p class="text-lg text-gray-700 mb-8">스피커를 켜주세요!<br>원어민 발음이 나옵니다.</p>
+                <button id="btn-start" class="w-full bg-green-500 hover:bg-green-600 text-white text-2xl font-bold py-4 px-8 rounded-2xl shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer">
+                    게임 시작!
+                </button>
+            </div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="screen-gameover" class="overlay hidden">
+            <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-sm w-11/12 border-4 border-orange-500">
+                <h2 class="text-4xl font-bold text-orange-600 mb-2">게임 종료!</h2>
+                <p class="text-xl text-gray-700 mb-4">모든 스테이지를 완료했습니다.</p>
+                <div class="text-3xl font-bold text-green-600 mb-8">최종 점수: <span id="final-score">0</span>점</div>
+                <button id="btn-restart" class="w-full bg-orange-500 hover:bg-orange-600 text-white text-2xl font-bold py-4 px-8 rounded-2xl shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer">
+                    다시 하기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 📝 어휘 43개 데이터 (기존과 동일)
+        // ==========================================
+        const wordList = [
+            { ja: "アニメソング", ko: "애니메이션 노래" },
+            { ja: "〜とか", ko: "~라든지" },
+            { ja: "ロック", ko: "록" },
+            { ja: "じょうずに", ko: "잘, 능숙하게" },
+            { ja: "うたう", ko: "노래하다" },
+            { ja: "〜ために", ko: "~하기 위해" },
+            { ja: "れんしゅう", ko: "연습" },
+            { ja: "〜ている", ko: "~하고 있다" },
+            { ja: "ほんとう", ko: "정말" },
+            { ja: "かんこくじん", ko: "한국인" },
+            { ja: "こうこう", ko: "고등학교" },
+            { ja: "ねんせい", ko: "학년" },
+            { ja: "〜で", ko: "~이고" },
+            { ja: "ピアノ", ko: "피아노" },
+            { ja: "なん", ko: "무엇" },
+            { ja: "りょこう", ko: "여행" },
+            { ja: "ゲーム", ko: "게임" },
+            { ja: "りょうり", ko: "요리" },
+            { ja: "スポーツ", ko: "스포츠" },
+            { ja: "やきゅう", ko: "야구" },
+            { ja: "みる", ko: "보다" },
+            { ja: "アニメ", ko: "만화 영화" },
+            { ja: "みなさん", ko: "여러분" },
+            { ja: "ぼく", ko: "나(남성이 사용하는 1인칭)" },
+            { ja: "こども", ko: "아이, 어린이" },
+            { ja: "とき", ko: "때" },
+            { ja: "〜から", ko: "~부터" },
+            { ja: "だいすきです", ko: "아주 좋아해요" },
+            { ja: "それで", ko: "그래서" },
+            { ja: "つよい", ko: "강하다" },
+            { ja: "にゅうがく", ko: "입학" },
+            { ja: "いく", ko: "가다" },
+            { ja: "まいにち", ko: "매일" },
+            { ja: "ことし", ko: "올해" },
+            { ja: "ぜったい", ko: "절대로, 꼭" },
+            { ja: "おうえん", ko: "응원" },
+            { ja: "〜て ください", ko: "~해 주세요" },
+            { ja: "いじょう", ko: "이상" },
+            { ja: "ぜんぜん", ko: "전혀" },
+            { ja: "あまり", ko: "별로, 그다지" },
+            { ja: "すこし", ko: "조금, 약간" },
+            { ja: "とても", ko: "매우, 아주" },
+            { ja: "でも", ko: "하지만, 그래도" }
+        ];
+
+        // ==========================================
+        // 🎮 게임 엔진 설정
+        // ==========================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI 요소
+        const elStage = document.getElementById('stage-text');
+        const elScore = document.getElementById('score-text');
+        const elStartScreen = document.getElementById('screen-start');
+        const elGameOverScreen = document.getElementById('screen-gameover');
+        const elFinalScore = document.getElementById('final-score');
+        const btnStart = document.getElementById('btn-start');
+        const btnRestart = document.getElementById('btn-restart');
+        const btnReplayAudio = document.getElementById('btn-replay-audio');
+
+        // 상태 변수
+        let currentStage = 0;
+        let score = 0;
+        let gameActive = false;
+        let animationFrameId;
+        let moles = [];
+        let holes = [];
+        let currentTargetWord = null;
+        let lastTime = 0;
+        
+        // 30개 스테이지 설정을 위한 변수 추가
+        const MAX_STAGES = 30;
+        let playList = [];
+        let audioCtx;
+
+        // 💡 두더지 구멍 좌표 설정 (UI에 절대 가리지 않도록 Y좌표를 대폭 하향: 480, 660)
+        const holePositions = [
+            { x: 230, y: 480 }, { x: 570, y: 480 },
+            { x: 230, y: 660 }, { x: 570, y: 660 }
+        ];
+
+        class Mole {
+            constructor(holeIndex) {
+                this.holeIndex = holeIndex;
+                this.x = holePositions[holeIndex].x;
+                this.y = holePositions[holeIndex].y;
+                this.width = 140; 
+                this.height = 180; 
+                this.yOffset = this.height; // 완전히 숨겨진 상태에서 시작
+                this.state = 'rising'; // rising, idle, falling, hit_o, hit_x
+                this.timer = 0;
+                this.jaText = "";
+                this.koText = "";
+                this.isCorrect = false;
+            }
+
+            update(dt) {
+                const speed = 300; // 픽셀/초
+                
+                if (this.state === 'rising') {
+                    this.yOffset -= (speed * dt);
+                    if (this.yOffset <= 20) { 
+                        this.yOffset = 20;
+                        this.state = 'idle';
+                        this.timer = 0;
+                    }
+                } else if (this.state === 'idle') {
+                    this.timer += dt;
+                    if (this.timer > 2.0) { // 2초간 대기 후 내려감
+                        this.state = 'falling';
+                    }
+                } else if (this.state === 'falling') {
+                    this.yOffset += (speed * dt);
+                    if (this.yOffset >= this.height) {
+                        this.yOffset = this.height;
+                        this.state = 'hidden';
+                    }
+                } else if (this.state === 'hit_o' || this.state === 'hit_x') {
+                    this.timer += dt;
+                    if (this.timer > 1.0) { // 맞거나 틀린 후 1초 대기
+                        this.state = 'falling';
+                        this.timer = 0;
+                    }
+                }
+            }
+
+            draw(ctx) {
+                // 클리핑 영역 설정 (구멍 아래로는 두더지가 보이지 않게)
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, 0, canvas.width, this.y);
+                ctx.clip();
+
+                const drawY = this.y - this.height + this.yOffset;
+                
+                // 💡 틀렸을 때(hit_x) 좌우로 진동하는 효과
+                let drawX = this.x;
+                if (this.state === 'hit_x') {
+                    drawX += Math.sin(this.timer * 60) * 8; 
+                }
+
+                // 두더지 몸통
+                ctx.fillStyle = '#8B4513'; // 갈색
+                ctx.beginPath();
+                ctx.roundRect(drawX - this.width/2, drawY, this.width, this.height, 45);
+                ctx.fill();
+
+                // 배 (텍스트 배경)
+                ctx.fillStyle = '#F5DEB3'; // 밀색
+                ctx.beginPath();
+                ctx.ellipse(drawX, drawY + 100, 65, 65, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 눈 및 표정
+                if (this.state === 'hit_x') {
+                    // 우는 표정
+                    ctx.strokeStyle = 'black';
+                    ctx.lineWidth = 4;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    
+                    ctx.beginPath(); ctx.moveTo(drawX - 30, drawY + 38); ctx.lineTo(drawX - 16, drawY + 45); ctx.lineTo(drawX - 30, drawY + 52); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(drawX + 30, drawY + 38); ctx.lineTo(drawX + 16, drawY + 45); ctx.lineTo(drawX + 30, drawY + 52); ctx.stroke();
+                    
+                    ctx.fillStyle = '#60a5fa'; // 눈물
+                    ctx.beginPath(); ctx.ellipse(drawX - 23, drawY + 62, 5, 9, 0, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.ellipse(drawX + 23, drawY + 62, 5, 9, 0, 0, Math.PI * 2); ctx.fill();
+
+                    ctx.beginPath(); ctx.arc(drawX, drawY + 60, 7, Math.PI, 0); ctx.stroke();
+                    
+                } else if (this.state === 'hit_o') {
+                    // ^ ^ 눈
+                    ctx.strokeStyle = 'black';
+                    ctx.lineWidth = 4;
+                    ctx.beginPath(); ctx.arc(drawX - 23, drawY + 50, 11, Math.PI, 0); ctx.stroke();
+                    ctx.beginPath(); ctx.arc(drawX + 23, drawY + 50, 11, Math.PI, 0); ctx.stroke();
+                } else {
+                    // 기본 눈
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath(); ctx.arc(drawX - 23, drawY + 45, 7, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(drawX + 23, drawY + 45, 7, 0, Math.PI * 2); ctx.fill();
+                    // 코
+                    ctx.fillStyle = '#3E2723';
+                    ctx.beginPath(); ctx.arc(drawX, drawY + 56, 9, 0, Math.PI * 2); ctx.fill();
+                }
+
+                // 텍스트 (단어 일본어 + 뜻)
+                ctx.fillStyle = '#111';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // 위쪽: 일본어 (크고 진하게)
+                ctx.font = 'bold 24px Jua';
+                ctx.fillText(this.jaText, drawX, drawY + 85, 120);
+                
+                // 아래쪽: 한국어 뜻
+                ctx.font = 'bold 18px Jua';
+                ctx.fillText(this.koText, drawX, drawY + 115, 120);
+
+                // 타격 피드백 (O, X)
+                if (this.state === 'hit_o') {
+                    ctx.strokeStyle = '#22c55e'; // Green
+                    ctx.lineWidth = 15;
+                    ctx.beginPath(); ctx.arc(drawX, drawY + 70, 70, 0, Math.PI * 2); ctx.stroke();
+                } else if (this.state === 'hit_x') {
+                    ctx.strokeStyle = '#ef4444'; // Red
+                    ctx.lineWidth = 15;
+                    ctx.beginPath(); ctx.moveTo(drawX - 60, drawY + 10); ctx.lineTo(drawX + 60, drawY + 130);
+                    ctx.moveTo(drawX + 60, drawY + 10); ctx.lineTo(drawX - 60, drawY + 130); ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            isHit(px, py) {
+                if (this.state === 'hidden' || this.state === 'hit_o' || this.state === 'hit_x') return false;
+                const drawY = this.y - this.height + this.yOffset;
+                return (px > this.x - this.width/2 && px < this.x + this.width/2 &&
+                        py > drawY && py < this.y);
+            }
+        }
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            const now = audioCtx.currentTime;
+            if (type === 'hit') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.exponentialRampToValueAtTime(1760, now + 0.1);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                osc.start(now);
+                osc.stop(now + 0.2);
+            } else if (type === 'wrong') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(200, now);
+                osc.frequency.exponentialRampToValueAtTime(100, now + 0.3);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                osc.start(now);
+                osc.stop(now + 0.3);
+            }
+        }
+
+        function speakWord(word) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const cleanWord = word.replace(/〜/g, ''); 
+                const utterance = new SpeechSynthesisUtterance(cleanWord);
+                utterance.lang = 'ja-JP'; 
+                utterance.rate = 0.9;
+                utterance.pitch = 1.1;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        function startStage(stageNum) {
+            if (stageNum > MAX_STAGES) {
+                endGame();
+                return;
+            }
+            currentStage = stageNum;
+            elStage.textContent = currentStage;
+            currentTargetWord = playList[currentStage - 1]; 
+            moles = []; 
+            
+            setTimeout(() => { speakWord(currentTargetWord.ja); }, 500);
+            spawnMoles();
+        }
+
+        function spawnMoles() {
+            if (!gameActive) return;
+            moles = [];
+            
+            // 2마리에서 최대 4마리 사이에서 출현
+            const numMoles = Math.floor(Math.random() * 3) + 2; 
+            const shuffledHoles = [0, 1, 2, 3].sort(() => 0.5 - Math.random()).slice(0, numMoles);
+            
+            let wrongWords = wordList.filter(w => w.ko !== currentTargetWord.ko);
+            wrongWords = wrongWords.sort(() => 0.5 - Math.random()).slice(0, Math.max(0, numMoles - 1));
+            
+            let turnWords = [{ ja: currentTargetWord.ja, ko: currentTargetWord.ko, isCorrect: true }];
+            for (let i = 0; i < numMoles - 1; i++) {
+                turnWords.push({ ja: wrongWords[i].ja, ko: wrongWords[i].ko, isCorrect: false });
+            }
+            turnWords = turnWords.sort(() => 0.5 - Math.random());
+            
+            for (let i = 0; i < numMoles; i++) {
+                let mole = new Mole(shuffledHoles[i]);
+                mole.jaText = turnWords[i].ja;
+                mole.koText = turnWords[i].ko;
+                mole.isCorrect = turnWords[i].isCorrect;
+                moles.push(mole);
+            }
+        }
+
+        function handleHit(px, py) {
+            if (!gameActive) return;
+
+            for (let i = moles.length - 1; i >= 0; i--) {
+                let m = moles[i];
+                if (m.isHit(px, py)) {
+                    if (m.isCorrect) {
+                        m.state = 'hit_o';
+                        m.timer = 0;
+                        playSound('hit');
+                        score += 100;
+                        elScore.textContent = score;
+                        
+                        moles.forEach(otherM => { if (otherM !== m) otherM.state = 'hidden'; });
+
+                        setTimeout(() => { if (gameActive) startStage(currentStage + 1); }, 1500);
+                    } else {
+                        m.state = 'hit_x';
+                        m.timer = 0;
+                        playSound('wrong');
+                        score = Math.max(0, score - 10); 
+                        elScore.textContent = score;
+                    }
+                    break;
+                }
+            }
+        }
+
+        function drawHoles() {
+            holePositions.forEach(p => {
+                ctx.fillStyle = '#271003';
+                ctx.beginPath(); ctx.ellipse(p.x, p.y, 75, 25, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = '#1a0b02';
+                ctx.lineWidth = 5;
+                ctx.beginPath(); ctx.ellipse(p.x, p.y, 75, 25, 0, 0, Math.PI); ctx.stroke();
+            });
+        }
+
+        function gameLoop(timestamp) {
+            if (!lastTime) lastTime = timestamp;
+            const dt = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+
+            if (gameActive) {
+                let activeCount = 0;
+                moles.forEach(m => {
+                    m.update(dt);
+                    if (m.state !== 'hidden') activeCount++;
+                });
+
+                if (activeCount === 0) {
+                    let hasHitO = moles.some(m => m.state === 'hit_o');
+                    if (!hasHitO) spawnMoles();
+                }
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawHoles();
+            
+            moles.sort((a, b) => a.y - b.y);
+            moles.forEach(m => { if (m.state !== 'hidden') m.draw(ctx); });
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            initAudio();
+            score = 0;
+            currentStage = 1;
+            elScore.textContent = '0';
+            elStartScreen.classList.add('hidden');
+            elGameOverScreen.classList.add('hidden');
+            gameActive = true;
+            
+            playList = [...wordList].sort(() => 0.5 - Math.random()).slice(0, MAX_STAGES);
+            
+            startStage(currentStage);
+            if (!animationFrameId) {
+                lastTime = 0;
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function endGame() {
+            gameActive = false;
+            moles = [];
+            elFinalScore.textContent = score;
+            elGameOverScreen.classList.remove('hidden');
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (!gameActive) return;
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const px = (e.clientX - rect.left) * scaleX;
+            const py = (e.clientY - rect.top) * scaleY;
+            handleHit(px, py);
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameActive) return;
+            e.preventDefault(); 
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const px = (e.touches[0].clientX - rect.left) * scaleX;
+            const py = (e.touches[0].clientY - rect.top) * scaleY;
+            handleHit(px, py);
+        }, { passive: false });
+
+        btnStart.addEventListener('click', startGame);
+        btnRestart.addEventListener('click', startGame);
+        btnReplayAudio.addEventListener('click', () => {
+            if (currentTargetWord && gameActive) speakWord(currentTargetWord.ja);
+        });
+
+        lastTime = 0;
+        animationFrameId = requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
